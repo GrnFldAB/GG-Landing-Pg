@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Greenfield Group AB</title>
+<meta name="robots" content="noai, noimageai">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="favicon.png" type="image/png">
+<style>
+@font-face{font-family:"Greenfield Text";src:url(fonts/greenfield-text-regular.woff2) format("woff2");font-display:swap}
+*{box-sizing:border-box;min-width:0}
+h1,p{margin:0;padding:0}
+img{max-width:100%;height:auto;display:block}
+/* Layout: one screen. The wordmark sits at a modest size in the middle, the two lines sit well below it,
+   and one small line at the foot carries what the law requires. Behind everything, faint contour lines
+   drift slowly like a survey map and rise gently under the pointer. */
+:root{color-scheme:dark;--ground:#000000;--ink:#ffffff;--quiet:#a6a6a6;
+  --text:"Greenfield Text",Georgia,"Times New Roman",serif;--gutter:clamp(16px,3.2vw,56px)}
+html{background:var(--ground);height:100%}
+body{margin:0;min-height:100%;background:var(--ground);color:var(--ink);font:400 clamp(13px,1vw,15px)/1.6 var(--text);padding:0 var(--gutter) clamp(20px,2.4vw,36px);display:flex;flex-direction:column;gap:72px}
+#map{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+header,footer{position:relative}
+header{margin:auto 0;padding-top:clamp(40px,6vw,72px)}
+h1 img{width:min(100%,clamp(260px,44vw,640px));margin:0 auto}
+.print{display:none}
+.lines{margin-top:clamp(64px,8.5vw,128px);text-transform:uppercase;letter-spacing:.14em;font-size:clamp(11px,.95vw,14px);line-height:1.9;text-align:center;text-wrap:balance}
+.lines span{display:block}
+.lines em{font-style:italic}
+footer{text-align:center;color:var(--quiet);font-variant-numeric:tabular-nums}
+@media print{:root{--ground:#fff;--ink:#000;--quiet:#444}.screen,#map{display:none}.print{display:block}}
+</style>
+</head>
+<body>
+<canvas id="map" aria-hidden="true"></canvas>
+<header>
+  <h1><img class="screen" src="wordmark-white.svg" alt="Greenfield Group" width="669" height="204"><img class="print" src="wordmark-black.svg" alt="" width="669" height="204"></h1>
+  <p class="lines"><span>A company of ideas that won’t settle.</span><span>Always in pursuit of the <em>‘other side’</em>.</span></p>
+</header>
+<footer>
+  <p>Greenfield Group AB · Org.nr 559524-1596 · Säte: Sollentuna</p>
+</footer>
+<script>
+// Contour map background. A slow height field is sampled on a coarse grid and its
+// contour lines are traced each frame. The pointer raises a soft hill under itself.
+(() => {
+  const canvas = document.getElementById('map');
+  const ctx = canvas.getContext('2d');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const CELL = 10;          // grid spacing in CSS pixels
+  const LEVELS = 13;        // contour lines between the lowest and highest ground
+  const SCALE = 1 / 420;    // size of the terrain features
+  let w = 0, h = 0, cols = 0, rows = 0, grid = new Float32Array(0), dpr = 1;
+
+  // Smooth value noise on a hashed lattice.
+  const hash = (x, y) => {
+    let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  };
+  const noise = (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    let u = x - xi, v = y - yi;
+    u = u * u * u * (u * (u * 6 - 15) + 10);
+    v = v * v * v * (v * (v * 6 - 15) + 10);
+    const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  };
+
+  // Pointer: eased position and an eased strength that fades in on entry and out on leave.
+  const pointer = { x: 0, y: 0, tx: 0, ty: 0, on: 0, target: 0 };
+  addEventListener('pointermove', e => {
+    pointer.tx = e.clientX; pointer.ty = e.clientY;
+    if (!pointer.target) { pointer.x = e.clientX; pointer.y = e.clientY; }
+    pointer.target = 1;
+  }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => { pointer.target = 0; });
+  addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') pointer.target = 0; }, { passive: true });
+
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    w = innerWidth; h = innerHeight;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    cols = Math.ceil(w / CELL) + 1; rows = Math.ceil(h / CELL) + 1;
+    grid = new Float32Array(cols * rows);
+  }
+
+  function draw(t) {
+    pointer.x += (pointer.tx - pointer.x) * 0.06;
+    pointer.y += (pointer.ty - pointer.y) * 0.06;
+    pointer.on += (pointer.target - pointer.on) * 0.04;
+    const drift = t * 0.000012, r2 = 2 * 190 * 190;
+    for (let j = 0, k = 0; j < rows; j++) {
+      const py = j * CELL;
+      for (let i = 0; i < cols; i++, k++) {
+        const px = i * CELL, x = px * SCALE, y = py * SCALE;
+        let v = noise(x + drift * 3, y - drift * 2) * 0.62
+              + noise(x * 2.1 - drift * 4 + 40, y * 2.1 + drift * 3 + 17) * 0.28
+              + noise(x * 4.3 + 9, y * 4.3 + drift * 6 + 71) * 0.10;
+        if (pointer.on > 0.002) {
+          const dx = px - pointer.x, dy = py - pointer.y;
+          v += 0.2 * pointer.on * Math.exp(-(dx * dx + dy * dy) / r2);
+        }
+        grid[k] = v;
+      }
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineWidth = 1;
+    for (let l = 1; l <= LEVELS; l++) {
+      const lv = 0.16 + l * (0.84 / LEVELS);
+      // Every fourth line is an index contour, drawn a little stronger, as on a survey map.
+      ctx.strokeStyle = l % 4 === 0 ? 'rgba(255,255,255,.24)' : 'rgba(255,255,255,.12)';
+      ctx.beginPath();
+      for (let j = 0; j < rows - 1; j++) {
+        const y0 = j * CELL, y1 = y0 + CELL;
+        for (let i = 0; i < cols - 1; i++) {
+          const k = j * cols + i;
+          const a = grid[k], b = grid[k + 1], c = grid[k + cols + 1], d = grid[k + cols];
+          const s = (a > lv) | (b > lv) << 1 | (c > lv) << 2 | (d > lv) << 3;
+          if (s === 0 || s === 15) continue;
+          const x0 = i * CELL, x1 = x0 + CELL;
+          const tx = x0 + CELL * (lv - a) / (b - a), ty = y0;            // crossing on the top edge
+          const rx = x1, ry = y0 + CELL * (lv - b) / (c - b);            // right edge
+          const bx = x0 + CELL * (lv - d) / (c - d), by = y1;            // bottom edge
+          const lx = x0, ly = y0 + CELL * (lv - a) / (d - a);            // left edge
+          switch (s) {
+            case 1: case 14: ctx.moveTo(lx, ly); ctx.lineTo(tx, ty); break;
+            case 2: case 13: ctx.moveTo(tx, ty); ctx.lineTo(rx, ry); break;
+            case 3: case 12: ctx.moveTo(lx, ly); ctx.lineTo(rx, ry); break;
+            case 4: case 11: ctx.moveTo(rx, ry); ctx.lineTo(bx, by); break;
+            case 6: case 9:  ctx.moveTo(tx, ty); ctx.lineTo(bx, by); break;
+            case 7: case 8:  ctx.moveTo(lx, ly); ctx.lineTo(bx, by); break;
+            case 5:  ctx.moveTo(lx, ly); ctx.lineTo(tx, ty); ctx.moveTo(rx, ry); ctx.lineTo(bx, by); break;
+            case 10: ctx.moveTo(tx, ty); ctx.lineTo(rx, ry); ctx.moveTo(lx, ly); ctx.lineTo(bx, by); break;
+          }
+        }
+      }
+      ctx.stroke();
+    }
+  }
+
+  let last = 0, raf = 0;
+  function frame(t) {
+    raf = requestAnimationFrame(frame);
+    if (t - last < 33) return;   // about 30 frames a second is plenty for motion this slow
+    last = t;
+    draw(t);
+  }
+  function start() {
+    cancelAnimationFrame(raf);
+    resize();
+    draw(performance.now());
+    if (!still.matches && !document.hidden) raf = requestAnimationFrame(frame);
+  }
+  addEventListener('resize', start);
+  document.addEventListener('visibilitychange', start);
+  still.addEventListener('change', start);
+  start();
+})();
+</script>
+</body>
+</html>
